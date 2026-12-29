@@ -9,8 +9,8 @@
 <div id="msg" class="msg"></div>
 <div class="foot"><button id="upd" class="btn"></button></div>
 <script type="module">
-import { VERSION } from './config.js?v=0.1.1';
-import { mountPlayer, bindUpdateButton } from './player.js?v=0.1.1';
+import { VERSION, OWNER, REPO } from './config.js?v=0.2.0';
+import { mountPlayer, bindUpdateButton } from './player.js?v=0.2.0';
 bindUpdateButton(document.getElementById('upd'));
 const id = new URLSearchParams(location.search).get('v');
 const msg = document.getElementById('msg');
@@ -18,9 +18,11 @@ if (!id || !/^[\w-]{3,40}$/.test(id)) {
   msg.textContent = 'リンクから開いてください。';
 } else {
   try {
-    const r = await fetch(`data/${id}.json?t=${Date.now()}`);
+    let r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/data/${id}.json`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+    if (!r.ok) r = await fetch(`data/${id}.json?t=${Date.now()}`);
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
+    if (data.status === 'error') throw new Error('error');
     document.title = data.title || '日本語字幕';
     await mountPlayer(document.getElementById('box'), data);
   } catch (e) {
