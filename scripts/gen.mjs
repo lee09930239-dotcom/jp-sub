@@ -8,6 +8,23 @@ const BASE = process.env.GEMINI_BASE || 'https://generativelanguage.googleapis.c
 const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 向 Gemini 查現在有哪些可用的 Flash 模型，避免寫死的名字過期
+async function modelChain() {
+  const chain = [...MODELS];
+  try {
+    const r = await fetch(`${BASE}/v1beta/models?pageSize=200&key=${encodeURIComponent(KEY)}`);
+    if (r.ok) {
+      const j = await r.json();
+      const names = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace('models/', ''));
+      console.log('available models:', names.join(', '));
+      const ok = names.filter((n) => /flash/.test(n) && !/(image|tts|live|audio|thinking|exp|robotics|computer)/.test(n)).sort().reverse();
+      for (const n of ok) if (!chain.includes(n)) chain.push(n);
+      return chain.filter((n) => names.includes(n));
+    }
+  } catch (e) { console.log('list models failed', e.message); }
+  return chain;
+}
+
 async function gemini(parts) {
   if (!KEY) throw new Error('Gemini 金鑰還沒設定（GitHub Secrets 的 GEMINI_API_KEY）。');
   const body = {
@@ -21,8 +38,10 @@ async function gemini(parts) {
     },
   };
   let lastErr = '', quota = false;
-  for (const model of MODELS) {
-    for (let i = 0; i < 3; i++) {
+  const chain = await modelChain();
+  console.log('chain:', chain.join(' > '));
+  for (const model of chain) {
+    for (let i = 0; i < 2; i++) {
       const r = await fetch(`${BASE}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(KEY)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (r.ok) {
         const j = await r.json();
@@ -33,11 +52,12 @@ async function gemini(parts) {
       if (r.status === 400 && /API key/i.test(e)) throw new Error('Gemini 金鑰不對。');
       if ([429, 500, 503].includes(r.status)) {
         if (r.status === 429) quota = true;
-        lastErr = '忙線 ' + r.status;
-        if (r.status !== 429 && i < 2) { await sleep(5000); continue; }
+        lastErr = '忙線 ' + r.status + ' ' + e.replace(/\s+/g, ' ').slice(0, 120);
+        console.log(model, 'status', r.status, e.slice(0, 300));
+        if (r.status !== 429 && i < 1) { await sleep(5000); continue; }
         break;
       }
-      if (r.status === 404) { lastErr = '模型不存在'; break; }
+      if (r.status === 404) { lastErr = '模型不存在'; console.log(model, 404, e.slice(0, 200)); break; }
       throw new Error('Gemini 錯誤 ' + r.status + '：' + e.slice(0, 150));
     }
     console.log('model failed, next:', model, lastErr);
