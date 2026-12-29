@@ -4,14 +4,12 @@
 <title>日本語字幕</title>
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
-</head><body>
+</head><body class="viewer">
 <div id="box"></div>
 <div id="msg" class="msg"></div>
-<div class="foot"><button id="upd" class="btn"></button></div>
 <script type="module">
-import { VERSION, OWNER, REPO } from './config.js?v=0.2.1';
-import { mountPlayer, bindUpdateButton } from './player.js?v=0.2.1';
-bindUpdateButton(document.getElementById('upd'));
+import { VERSION, OWNER, REPO } from './config.js?v=0.3.0';
+import { mountPlayer } from './player.js?v=0.3.0';
 const id = new URLSearchParams(location.search).get('v');
 const msg = document.getElementById('msg');
 if (!id || !/^[\w-]{3,40}$/.test(id)) {
