@@ -82,7 +82,7 @@ async function generate(req) {
   const out = await gemini(parts);
   const lines = normalize(out.lines);
   if (!lines.length) throw new Error('沒有產生出字幕（可能影片沒有人聲）。');
-  return { v: 1, status: 'done', title: String(out.title || '').slice(0, 40), offset: 0, lines, src };
+  return { v: 1, status: 'done', title: String(out.title || '').slice(0, 40), offset: 0, vertical: /\/shorts\//.test(req.url || ''), lines, src };
 }
 
 fs.mkdirSync('data', { recursive: true });
