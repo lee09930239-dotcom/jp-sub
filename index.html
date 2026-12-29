@@ -9,8 +9,8 @@
 <div id="msg" class="msg"></div>
 <div class="foot"><button id="upd" class="btn"></button></div>
 <script type="module">
-import { VERSION } from './config.js?v=0.1.0';
-import { mountPlayer, bindUpdateButton } from './player.js?v=0.1.0';
+import { VERSION } from './config.js?v=0.1.1';
+import { mountPlayer, bindUpdateButton } from './player.js?v=0.1.1';
 bindUpdateButton(document.getElementById('upd'));
 const id = new URLSearchParams(location.search).get('v');
 const msg = document.getElementById('msg');
