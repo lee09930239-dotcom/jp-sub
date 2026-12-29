@@ -1,4 +1,4 @@
-export const VERSION = 'v0.3.0';
+export const VERSION = 'v0.3.1';
 export const OWNER = 'lee09930239-dotcom';
 export const REPO = 'jp-sub';
 // 忙線或額度用完時，依序換下一個（各模型額度分開算）
