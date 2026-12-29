@@ -8,8 +8,6 @@
 <h1>日文字幕產生器</h1>
 
 <details class="card" id="set"><summary>⚙ 設定（只在這支手機）</summary>
-  <div class="msg">Gemini 金鑰</div>
-  <input type="password" id="gk" placeholder="貼上 Gemini 金鑰" autocomplete="off">
   <div class="msg">GitHub 權杖</div>
   <input type="password" id="gt" placeholder="貼上 GitHub 權杖" autocomplete="off">
   <button class="btn" id="saveSet">儲存設定</button>
@@ -20,7 +18,7 @@
   <input type="text" id="url" placeholder="貼上 YouTube 連結" inputmode="url" autocomplete="off">
   <div class="msg">或影片檔（IG、Threads 等，先存到手機）：</div>
   <input type="file" id="file" accept="video/*" class="big">
-  <button class="btn" id="go">產生日文字幕</button>
+  <button class="btn" id="go">送出（可關掉 App）</button>
   <div id="st" class="msg"></div>
 </div>
 
@@ -28,164 +26,134 @@
   <div id="pv"></div>
   <div class="msg">字幕時間（不準時按）：<span id="offv">0</span> 秒</div>
   <div class="row"><button class="btn sub" id="early">字幕提早 0.5</button><button class="btn sub" id="late">字幕延後 0.5</button></div>
-  <button class="btn" id="save">儲存並取得連結</button>
+  <button class="btn" id="save">儲存調整</button>
   <div id="link" class="msg"></div>
   <div class="row"><button class="btn sub" id="copy" hidden>複製連結</button><button class="btn sub" id="share" hidden>分享</button></div>
 </div>
 
-<div class="card"><div class="msg"><b>已做好的</b></div><div id="list" class="msg">…</div>
+<div class="card"><div class="msg"><b>清單</b>（送出後可以關掉 App，回來看）</div><div id="list" class="msg">…</div>
 <button class="btn sub" id="reload">重新整理清單</button></div>
 
 <div class="foot"><button id="upd" class="btn"></button></div>
 
 <script type="module">
-import { VERSION, OWNER, REPO, MODELS, SITE } from './config.js?v=0.1.1';
-import { mountPlayer, bindUpdateButton } from './player.js?v=0.1.1';
-import { parseTime, ytId, buildPrompt, normalize } from './logic.js?v=0.1.1';
+import { VERSION, OWNER, REPO, SITE } from './config.js?v=0.2.0';
+import { mountPlayer, bindUpdateButton } from './player.js?v=0.2.0';
+import { ytId } from './logic.js?v=0.2.0';
 const $ = (id) => document.getElementById(id);
 bindUpdateButton($('upd'));
 const ls = localStorage;
-$('gk').value = ls.getItem('gk') || ''; $('gt').value = ls.getItem('gt') || '';
-if (!ls.getItem('gk') || !ls.getItem('gt')) $('set').open = true;
+$('gt').value = ls.getItem('gt') || '';
+if (!ls.getItem('gt')) $('set').open = true;
 $('saveSet').onclick = () => {
-  ls.setItem('gk', $('gk').value.trim()); ls.setItem('gt', $('gt').value.trim());
+  ls.setItem('gt', $('gt').value.trim());
   $('setMsg').innerHTML = '<span class="ok">✓ 已存（只存在這支手機）</span>'; loadList();
 };
-
 const st = (t, cls) => { $('st').innerHTML = cls ? `<span class="${cls}">${t}</span>` : t; };
-let cur = null, player = null, fileObj = null, fileB64 = null;
+let cur = null, player = null, fileObj = null;
 
-async function fileToB64(f) {
-  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
-}
-
-async function gemini(parts) {
-  const key = ls.getItem('gk');
-  const body = {
-    contents: [{ parts }],
-    generationConfig: {
-      temperature: 0.2, responseMimeType: 'application/json',
-      responseSchema: { type: 'OBJECT', properties: {
-        title: { type: 'STRING' },
-        lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { start: { type: 'STRING' }, end: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['start', 'end', 'text'] } },
-      }, required: ['title', 'lines'] },
-    },
-  };
-  let lastErr = '', quota = false;
-  for (let m = 0; m < MODELS.length; m++) {
-    for (let i = 0; i < 2; i++) {
-      let r;
-      try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELS[m]}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-      catch (e) { throw new Error('連不上 Gemini，請確認網路後再試。'); }
-      if (r.ok) { const j = await r.json(); const t = j.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || ''; try { return JSON.parse(t); } catch (e) { lastErr = '回傳格式怪怪的'; break; } }
-      const e = await r.text();
-      if (r.status === 400 && /API key/i.test(e)) throw new Error('Gemini 金鑰不對，請到設定重貼。');
-      if (r.status === 429 || r.status === 503 || r.status === 500) {
-        if (r.status === 429) quota = true;
-        lastErr = '忙線 ' + r.status;
-        if (i === 0 && r.status !== 429) { st(`Gemini 忙線，3 秒後重試…`); await new Promise((s) => setTimeout(s, 3000)); continue; }
-        break; // 換下一個模型
-      }
-      if (r.status === 404) { lastErr = '模型不存在'; break; }
-      throw new Error('Gemini 錯誤 ' + r.status + '：' + e.slice(0, 150));
-    }
-    if (m < MODELS.length - 1) st('這個模型忙線，自動換下一個模型再試…');
-  }
-  throw new Error(quota ? '所有模型的免費額度都忙或用完了，過幾分鐘再試（或明天）。' : 'Gemini 現在都忙線，過幾分鐘再試。(' + lastErr + ')');
-}
-
-$('file').onchange = () => { fileObj = $('file').files[0] || null; if (fileObj) $('url').value = ''; };
-
-$('go').onclick = async () => {
-  if (!ls.getItem('gk')) { $('set').open = true; return st('請先在設定貼上 Gemini 金鑰。', 'ng'); }
-  const url = $('url').value.trim();
-  $('go').disabled = true; $('res').hidden = true; $('link').textContent = '';
-  try {
-    let parts, src, id;
-    if (url) {
-      const vid = ytId(url);
-      if (!vid) throw new Error('看不懂這個連結。YouTube 以外請改用「影片檔」。');
-      id = vid; src = { type: 'yt', id: vid };
-      parts = [{ fileData: { fileUri: `https://www.youtube.com/watch?v=${vid}` } }, { text: buildPrompt() }];
-    } else if (fileObj) {
-      if (fileObj.size > 14 * 1024 * 1024) throw new Error('影片超過 14MB，太大。請先在「照片」裡剪短或選較低畫質再存。');
-      st('讀取影片…'); fileB64 = await fileToB64(fileObj);
-      id = 'u' + Math.random().toString(36).slice(2, 9);
-      const ext = (fileObj.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
-      src = { type: 'file', path: `videos/${id}.${ext}`, blobUrl: URL.createObjectURL(fileObj) };
-      parts = [{ inlineData: { mimeType: fileObj.type || 'video/mp4', data: fileB64 } }, { text: buildPrompt() }];
-    } else throw new Error('請貼 YouTube 連結，或選一個影片檔。');
-    st('Gemini 正在看影片、翻譯字幕…（約 30 秒～2 分鐘，請不要切換 App）');
-    const out = await gemini(parts);
-    const lines = normalize(out.lines);
-    if (!lines.length) throw new Error('沒有產生出字幕（可能影片沒有人聲）。');
-    cur = { v: 1, id, title: out.title || '', offset: 0, lines, src };
-    $('offv').textContent = '0'; $('res').hidden = false;
-    if (player) player.destroy();
-    player = await mountPlayer($('pv'), cur);
-    st(`✓ 完成，共 ${lines.length} 句。先播放看看字幕準不準。`, 'ok');
-  } catch (e) { st(e.message || String(e), 'ng'); }
-  $('go').disabled = false;
-};
-
-const adj = (d) => { cur.offset = Math.round((cur.offset + d) * 10) / 10; $('offv').textContent = cur.offset; };
-$('early').onclick = () => adj(-0.5); $('late').onclick = () => adj(0.5);
-
-// ---- GitHub 寫入 ----
-const gh = async (path, opt = {}) => {
-  const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${path}`, { ...opt, headers: { Authorization: 'Bearer ' + ls.getItem('gt'), Accept: 'application/vnd.github+json', ...(opt.headers || {}) } });
-  return r;
-};
+const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${path}`, { ...opt, headers: { Authorization: 'Bearer ' + ls.getItem('gt'), Accept: 'application/vnd.github+json', ...(opt.headers || {}) } });
 const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+const unb64 = (s) => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
 async function put(path, contentB64, msg) {
   let sha; const g = await gh(path + '?t=' + Date.now()); if (g.ok) sha = (await g.json()).sha;
   const r = await gh(path, { method: 'PUT', body: JSON.stringify({ message: msg, content: contentB64, sha }) });
   if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error('GitHub 權杖沒有寫入權限，請到設定重貼。');
   if (!r.ok) throw new Error('GitHub 寫入失敗 ' + r.status);
 }
+const fileToB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
 
+$('file').onchange = () => { fileObj = $('file').files[0] || null; if (fileObj) $('url').value = ''; };
+
+$('go').onclick = async () => {
+  if (!ls.getItem('gt')) { $('set').open = true; return st('請先在設定貼上 GitHub 權杖。', 'ng'); }
+  const url = $('url').value.trim();
+  $('go').disabled = true;
+  try {
+    let req;
+    if (url) {
+      const vid = ytId(url);
+      if (!vid) throw new Error('看不懂這個連結。YouTube 以外請改用「影片檔」。');
+      req = { id: vid, kind: 'yt', url };
+    } else if (fileObj) {
+      if (fileObj.size > 14 * 1024 * 1024) throw new Error('影片超過 14MB，太大。請先在「照片」裡剪短或選較低畫質再存。');
+      const id = 'u' + Math.random().toString(36).slice(2, 9);
+      const ext = (fileObj.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      st('上傳影片中…（請等這一步完成）');
+      await put(`videos/${id}.${ext}`, await fileToB64(fileObj), 'add video ' + id);
+      req = { id, kind: 'file', path: `videos/${id}.${ext}` };
+    } else throw new Error('請貼 YouTube 連結，或選一個影片檔。');
+    st('送出中…');
+    await put(`requests/${req.id}.json`, b64(JSON.stringify(req)), 'request ' + req.id);
+    st('✓ 已送出，可以關掉 App 了。約 1～3 分鐘後回來，看下面清單。', 'ok');
+    $('url').value = ''; $('file').value = ''; fileObj = null;
+    loadList();
+  } catch (e) { st(e.message || String(e), 'ng'); }
+  $('go').disabled = false;
+};
+
+const adj = (d) => { if (!cur) return; cur.offset = Math.round((cur.offset + d) * 10) / 10; $('offv').textContent = cur.offset; };
+$('early').onclick = () => adj(-0.5); $('late').onclick = () => adj(0.5);
 $('save').onclick = async () => {
-  if (!ls.getItem('gt')) { $('set').open = true; return $('link').innerHTML = '<span class="ng">請先在設定貼上 GitHub 權杖。</span>'; }
   $('save').disabled = true; $('link').textContent = '儲存中…';
   try {
-    const src = cur.src.type === 'file' ? { type: 'file', path: cur.src.path } : cur.src;
-    if (cur.src.type === 'file' && fileB64) { await put(cur.src.path, fileB64, 'add video ' + cur.id); fileB64 = null; }
-    const data = { v: 1, title: cur.title, offset: cur.offset, lines: cur.lines, src };
-    await put(`data/${cur.id}.json`, b64(JSON.stringify(data)), 'add subs ' + cur.id);
-    const link = `${SITE}?v=${cur.id}`; cur.link = link;
-    $('link').innerHTML = `<span class="ok">✓ 已儲存</span>\n${link}\n（網站更新約 1 分鐘，之後才打得開）`;
-    $('copy').hidden = false; $('share').hidden = !navigator.share;
-    loadList();
+    const data = { v: 1, status: 'done', title: cur.title, offset: cur.offset, lines: cur.lines, src: cur.src };
+    await put(`data/${cur.id}.json`, b64(JSON.stringify(data)), 'adjust ' + cur.id);
+    $('link').innerHTML = `<span class="ok">✓ 已儲存</span>`;
   } catch (e) { $('link').innerHTML = `<span class="ng">${e.message}</span>`; }
   $('save').disabled = false;
 };
 $('copy').onclick = async () => { await navigator.clipboard.writeText(cur.link); $('copy').textContent = '已複製 ✓'; setTimeout(() => $('copy').textContent = '複製連結', 1500); };
 $('share').onclick = () => navigator.share({ url: cur.link });
 
+async function openItem(id) {
+  const r = await gh(`data/${id}.json?t=${Date.now()}`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+  const d = await r.json();
+  cur = { ...d, id, link: `${SITE}?v=${id}` };
+  $('offv').textContent = cur.offset || 0; $('res').hidden = false; $('link').textContent = '';
+  $('copy').hidden = false; $('share').hidden = !navigator.share;
+  if (player) player.destroy();
+  player = await mountPlayer($('pv'), cur);
+  $('res').scrollIntoView({ behavior: 'smooth' });
+}
+
+let timer = null;
 async function loadList() {
+  clearTimeout(timer);
   if (!ls.getItem('gt')) { $('list').textContent = '設定權杖後會顯示。'; return; }
   try {
-    const r = await gh('data?t=' + Date.now()); if (!r.ok) throw 0;
-    const fs = (await r.json()).filter((f) => f.name.endsWith('.json'));
-    if (!fs.length) { $('list').textContent = '還沒有。'; return; }
+    const [rq, rd] = await Promise.all([gh('requests?t=' + Date.now()), gh('data?t=' + Date.now())]);
+    const pend = rq.ok ? (await rq.json()).filter((f) => f.name.endsWith('.json')).map((f) => f.name.replace('.json', '')) : [];
+    const done = rd.ok ? (await rd.json()).filter((f) => f.name.endsWith('.json')).map((f) => f.name.replace('.json', '')) : [];
     $('list').innerHTML = '';
-    for (const f of fs.reverse()) {
-      const id = f.name.replace('.json', ''); const link = `${SITE}?v=${id}`;
+    if (!pend.length && !done.length) { $('list').textContent = '還沒有。'; return; }
+    const add = (id, label, btns) => {
       const row = document.createElement('div'); row.className = 'item';
-      row.innerHTML = `<span class="tt">${id}</span><button data-a="c">複製</button><button data-a="d">刪除</button>`;
-      row.querySelector('[data-a=c]').onclick = async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = '✓'; };
-      row.querySelector('[data-a=d]').onclick = async () => {
-        if (!confirm('確定刪除 ' + id + '？')) return;
-        try {
-          const j = await (await gh(`data/${f.name}?t=${Date.now()}`)).json();
-          const d = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g, '')))));
-          if (d.src?.type === 'file') { const v = await gh(`${d.src.path}?t=${Date.now()}`); if (v.ok) await gh(d.src.path, { method: 'DELETE', body: JSON.stringify({ message: 'del video', sha: (await v.json()).sha }) }); }
-          await gh(`data/${f.name}`, { method: 'DELETE', body: JSON.stringify({ message: 'del subs ' + id, sha: j.sha }) });
-          loadList();
-        } catch (e) { alert('刪除失敗'); }
-      };
-      $('list').appendChild(row);
+      row.innerHTML = `<span class="tt">${label}</span>`;
+      for (const [t, fn] of btns) { const b = document.createElement('button'); b.textContent = t; b.onclick = (e) => fn(e, row); row.appendChild(b); }
+      $('list').appendChild(row); return row;
+    };
+    for (const id of pend) add(id, `⏳ ${id} 處理中…`, []);
+    for (const id of done.reverse().slice(0, 30)) {
+      const row = add(id, id, []);
+      gh(`data/${id}.json?t=${Date.now()}`, { headers: { Accept: 'application/vnd.github.raw+json' } }).then((r) => r.json()).then((d) => {
+        const link = `${SITE}?v=${id}`;
+        const ok = d.status !== 'error';
+        row.querySelector('.tt').innerHTML = ok ? `✓ ${d.title || id}` : `<span class="ng">✗ ${d.error}</span>`;
+        const mk = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; row.appendChild(b); };
+        if (ok) { mk('看／調', () => openItem(id)); mk('複製', async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = '✓'; }); }
+        mk('刪除', async () => {
+          if (!confirm('確定刪除 ' + id + '？')) return;
+          try {
+            if (d.src?.type === 'file') { const v = await gh(`${d.src.path}?t=${Date.now()}`); if (v.ok) await gh(d.src.path, { method: 'DELETE', body: JSON.stringify({ message: 'del video', sha: (await v.json()).sha }) }); }
+            const j = await (await gh(`data/${id}.json?t=${Date.now()}`)).json();
+            await gh(`data/${id}.json`, { method: 'DELETE', body: JSON.stringify({ message: 'del subs ' + id, sha: j.sha }) });
+            loadList();
+          } catch (e) { alert('刪除失敗'); }
+        });
+      }).catch(() => {});
     }
+    if (pend.length) timer = setTimeout(loadList, 8000);
   } catch (e) { $('list').textContent = '讀不到清單（權杖可能有誤）。'; }
 }
 $('reload').onclick = loadList; loadList();

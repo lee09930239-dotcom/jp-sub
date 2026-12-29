@@ -1,0 +1,38 @@
+name: generate-subs
+on:
+  push:
+    branches: [main]
+    paths: ['requests/*.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gen
+  cancel-in-progress: false
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate subtitles
+        run: node scripts/gen.mjs
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Commit results
+        run: |
+          git config user.name "jp-sub-bot"
+          git config user.email "jp-sub-bot@users.noreply.github.com"
+          git add -A data requests
+          git diff --cached --quiet && exit 0
+          git commit -m "subs: generated"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 3
+          done
+          exit 1
