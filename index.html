@@ -8,8 +8,8 @@
 <div id="box"></div>
 <div id="msg" class="msg"></div>
 <script type="module">
-import { VERSION, OWNER, REPO } from './config.js?v=0.3.0';
-import { mountPlayer } from './player.js?v=0.3.0';
+import { VERSION, OWNER, REPO } from './config.js?v=0.3.1';
+import { mountPlayer } from './player.js?v=0.3.1';
 const id = new URLSearchParams(location.search).get('v');
 const msg = document.getElementById('msg');
 if (!id || !/^[\w-]{3,40}$/.test(id)) {

@@ -10,6 +10,7 @@
 <details class="card" id="set"><summary>⚙ 設定（只在這支手機）</summary>
   <div class="msg">GitHub 權杖</div>
   <input type="password" id="gt" placeholder="貼上 GitHub 權杖" autocomplete="off">
+  <div class="row"><button class="btn sub" id="showTok" type="button">顯示權杖</button><button class="btn sub" id="copyTok" type="button">複製權杖</button></div>
   <button class="btn" id="saveSet">儲存設定</button>
   <div id="setMsg" class="msg"></div>
 </details>
@@ -38,14 +39,21 @@
 <div class="foot"><button id="upd" class="btn"></button></div>
 
 <script type="module">
-import { VERSION, OWNER, REPO, SITE } from './config.js?v=0.3.0';
-import { mountPlayer, bindUpdateButton } from './player.js?v=0.3.0';
-import { ytId } from './logic.js?v=0.3.0';
+import { VERSION, OWNER, REPO, SITE } from './config.js?v=0.3.1';
+import { mountPlayer, bindUpdateButton } from './player.js?v=0.3.1';
+import { ytId } from './logic.js?v=0.3.1';
 const $ = (id) => document.getElementById(id);
 bindUpdateButton($('upd'));
 const ls = localStorage;
 $('gt').value = ls.getItem('gt') || '';
 if (!ls.getItem('gt')) $('set').open = true;
+$('showTok').onclick = () => { const i = $('gt'); i.type = i.type === 'password' ? 'text' : 'password'; $('showTok').textContent = i.type === 'password' ? '顯示權杖' : '隱藏權杖'; };
+$('copyTok').onclick = async () => {
+  const v = ls.getItem('gt') || $('gt').value.trim();
+  if (!v) return ($('setMsg').innerHTML = '<span class="ng">還沒有權杖</span>');
+  try { await navigator.clipboard.writeText(v); $('setMsg').innerHTML = '<span class="ok">✓ 已複製權杖</span>'; }
+  catch (e) { const i = $('gt'); i.type = 'text'; i.value = v; i.focus(); i.select(); $('setMsg').innerHTML = '<span class="ng">自動複製失敗，已幫你選取，請長按選「拷貝」</span>'; }
+};
 $('saveSet').onclick = () => {
   ls.setItem('gt', $('gt').value.trim());
   $('setMsg').innerHTML = '<span class="ok">✓ 已存（只存在這支手機）</span>'; loadList();
